@@ -33,10 +33,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 os.environ['PYTHONUNBUFFERED'] = '1'
 
 try:
-    from engine.window import MintpaperEngine
-    from engine.audio import AudioController
+    from engine import MintpaperEngine, MintpaperEvents, AudioController
     from ui.editor import MintpaperControlPanel
     from engine.display import sync_config, get_monitor_data
+    from plugins import MintpaperPlugin, NoPlugin, load_plugin_folder
 except ImportError as e:
     print(f"Error: Could not find engine components. {e}")
     sys.exit(1)
@@ -49,6 +49,8 @@ class WallpaperyApp:
         # This replaces manual load_config and the temp_scanner
         self.config = sync_config(os.path.join(BASE_DIR, "config.json"))
         self.engines = []
+
+        load_plugin_folder('./plugins')
 
         # 2. Setup Windows for each monitor detected in config.json
         for mon_data in self.config["monitors"]:
@@ -96,7 +98,7 @@ class WallpaperyApp:
     def on_quit(self, *args):
         print("Mintpaper: Cleaning up engine...")
         for engine in self.engines:
-            engine.window.destroy()
+            engine.destroy()
             
         if hasattr(self, 'editor') and self.editor:
             self.editor.destroy()
@@ -110,24 +112,12 @@ class WallpaperyApp:
 
     def on_mouse_move(self, x, y):
         for engine in self.engines:
-            if not engine.window.get_realized():
-                continue
-                
-            geo = engine.mon['geometry']
-            local_x = x - geo['x']
-            local_y = y - geo['y']
-            
-            if 0 <= local_x <= geo['w'] and 0 <= local_y <= geo['h']:
-                script = f"if(window.updateMouse) {{ window.updateMouse({local_x}, {local_y}); }}"
-                GLib.idle_add(engine.webview.run_javascript, script, None, None, None)
+            engine.handle_event(MintpaperEvents.MOUSE_MOVE, {'x': x, 'y': y})
 
     def on_mouse_click(self, x, y, button, pressed):
         if button == mouse.Button.left:
-            val = "true" if pressed else "false"
             for engine in self.engines:
-                if hasattr(engine, 'webview') and engine.webview:
-                    script = f"if(window.updateClick) {{ window.updateClick({val}); }}"
-                    GLib.idle_add(engine.webview.run_javascript, script, None, None, None)
+                engine.handle_event(MintpaperEvents.MOUSE_CLICK, {'pressed': pressed})
 
     def update_system_stats(self):
         stats = {
@@ -135,12 +125,9 @@ class WallpaperyApp:
             "ram": psutil.virtual_memory().percent,
             "disk": psutil.disk_usage('/').percent
         }
-        json_stats = json.dumps(stats)
         for engine in self.engines:
-            # FIX: Check if the window is fully realized before running JS
-            if hasattr(engine, 'window') and engine.window.get_realized():
-                if hasattr(engine, 'webview') and engine.webview is not None:
-                    GLib.idle_add(engine.webview.run_javascript, f"if (window.updateStats) {{ updateStats({json_stats}); }}", None, None, None)
+            engine.handle_event(MintpaperEvents.UPDATE_STATS, stats)
+                    
         return True
     
     def save_config(self):
@@ -155,25 +142,17 @@ class WallpaperyApp:
     def setup_monitor(self, mon_data):
         engine = MintpaperEngine(mon_data)
         self.engines.append(engine)
-        
-        # Pull the preset path from the monitor config, fallback to default
-        path = mon_data.get("active_preset_path") or os.path.join(BASE_DIR, "presets", "circle", "circle.html")
 
-        if path and os.path.exists(path):
-            if path.lower().endswith('.html'):
-                print(f"Wallpapery: Loading Monitor {mon_data['id']} ({mon_data['name']}): {path}")
-                engine.load_html(path)
-            else:
-                engine.load_video(path)
-            
-            fps_limit = mon_data.get("fps_limit", 60)
-            # Added check for webview existence before running JS
-            GLib.timeout_add(1000, lambda: engine.webview.run_javascript(f"if(window.setFPS) {{ setFPS({fps_limit}); }}") if hasattr(engine, 'webview') else False)
+        # Get the desired plugin (fallback to error)
+        plugin_to_use = mon_data.get('plugin')
+        plugin_class = MintpaperPlugin.registered_plugins.get(plugin_to_use, NoPlugin)
 
-        # 1. Force the window to "Realize" so it gets a GdkWindow handle
+        engine.set_plugin(plugin_class)
+
+        # Force the window to "Realize" so it gets a GdkWindow handle
         engine.window.show_all()
 
-        # 2. Schedule the lowering with a safety check
+        # Schedule the lowering with a safety check
         # We use a single 2000ms delay because 500ms happens before nemo fully initializes
         GLib.timeout_add(2000, self.force_lower_engine, engine)
 
@@ -196,9 +175,9 @@ class WallpaperyApp:
         return True
 
     def reload_engines(self):
-        print("Wallpapery: Hot-reloading engines...")
+        print("Wallpapery: Reloading engines...")
         for engine in self.engines:
-            engine.window.destroy()
+            engine.destroy()
         self.engines = []
         
         # Re-run the setup loop with updated config
@@ -209,30 +188,18 @@ class WallpaperyApp:
         self.audio_ctrl.start()
 
     def update_loop(self):
-        # 1. Skip if no engines exist yet
+        # Skip if no engines exist yet
         if not self.engines:
             return True
 
         for engine in self.engines:
             try:
-                # 2. Add explicit 'None' checks for the webview
-                if not hasattr(engine, 'window') or not engine.window.get_realized():
-                    continue
-                
-                if not hasattr(engine, 'webview') or engine.webview is None:
-                    continue
-
-                vol = engine.mon.get("volume", 50) / 100.0
-                if engine.mon.get("is_muted"):
-                    vol = 0
-
-                script = f"if(window.updateVolume) {{ updateVolume({vol}); }}"
-                GLib.idle_add(engine.webview.run_javascript, script, None, None, None)
+                engine.update()
             except Exception as e:
                 # Just skip this specific engine instead of crashing the whole loop
                 continue
 
-        # 3. This MUST run even if the JS calls above fail
+        # This MUST run even if the JS calls above fail
         try:
             if hasattr(self, 'audio_ctrl'):
                 self.audio_ctrl.update()

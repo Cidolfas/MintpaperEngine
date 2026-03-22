@@ -41,11 +41,8 @@ def get_monitor_data():
             },
             "orientation": orientation,
             "scale_factor": monitor.get_scale_factor(),
-            "is_muted": False,
-            "volume": 50,
-            "performance mode": True,
-            "fps_limit": 60,
-            "active preset_path": os.path.join("presets", "circle", "circle.html")
+            "performance_mode": True,
+            "plugin_settings": {}
         })
     
     return monitors
@@ -89,7 +86,6 @@ def sync_config(config_path="config.json"):
             updated_monitors.append(existing)
         else:
             # New monitor found!
-            hardware["active_preset"] = "default"
             updated_monitors.append(hardware)
 
     config["monitors"] = updated_monitors

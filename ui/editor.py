@@ -5,6 +5,242 @@ from gi.repository import Gtk, Gdk, Pango, PangoCairo
 import os
 import subprocess
 
+from plugins import MintpaperPlugin
+
+class MintpaperSettingsControlTypes():
+    CHECKBOX = 'CHECKBOX'
+    SLIDER = 'SLIDER'
+    CHECKBOX_AND_SLIDER = 'CHECKBOX_AND_SLIDER'
+    FILE_PATH = 'FILE_PATH'
+    DIRECTORY_PATH = 'DIRECTORY_PATH'
+    COMBO_BOX = 'COMBO_BOX'
+    TEXT_ENTRY = 'TEXT_ENTRY'
+    SPIN_BUTTON = 'SPIN_BUTTON'
+
+    @staticmethod
+    def get_builders():
+        return {
+            MintpaperSettingsControlTypes.CHECKBOX: MintpaperSettingsControlTypes.build_checkbox,
+            MintpaperSettingsControlTypes.SLIDER: MintpaperSettingsControlTypes.build_slider,
+            MintpaperSettingsControlTypes.CHECKBOX_AND_SLIDER: MintpaperSettingsControlTypes.build_checkbox_and_slider,
+            MintpaperSettingsControlTypes.FILE_PATH: MintpaperSettingsControlTypes.build_file_path,
+            MintpaperSettingsControlTypes.DIRECTORY_PATH: MintpaperSettingsControlTypes.build_directory_path,
+            MintpaperSettingsControlTypes.COMBO_BOX: MintpaperSettingsControlTypes.build_combo_box,
+            MintpaperSettingsControlTypes.TEXT_ENTRY: MintpaperSettingsControlTypes.build_text_entry,
+            MintpaperSettingsControlTypes.SPIN_BUTTON: MintpaperSettingsControlTypes.build_spin_button
+        }
+
+    @staticmethod
+    def build_checkbox(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing=10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+        
+        bound_property = schema.get('property')
+        check = Gtk.CheckButton(**schema.get('settings', {}))
+        check.set_active(bound_data.get(bound_property, False))
+
+        def handle_toggle(button):
+            bound_data[bound_property] = button.get_active()
+
+        check.connect("toggled", handle_toggle)
+        hbox.pack_start(check, False, False, 0)
+        
+        return hbox
+
+    @staticmethod
+    def build_slider(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing = 10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+
+        bound_property = schema.get('property')
+        adjustment = Gtk.Adjustment(value = bound_data.get(bound_property, 0), **schema.get('settings', {}))
+        scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment)
+        scale.set_digits(0)
+
+        def handle_changed(scale):
+            bound_data[bound_property] = scale.get_value()
+
+        scale.connect("value-changed", handle_changed)
+        hbox.pack_start(scale, True, True, 0)
+
+        return hbox
+
+    @staticmethod
+    def build_checkbox_and_slider(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing = 10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+
+        check_bound_property = schema.get('property', [None, None])[0]
+        check = Gtk.CheckButton(**schema.get('checkbox_settings', {}))
+        check.set_active(bound_data.get(check_bound_property, False))
+
+        slider_bound_property = schema.get('property', [None, None])[1]
+        adjustment = Gtk.Adjustment(value = bound_data.get(slider_bound_property, 0), **schema.get('slider_settings', {}))
+        scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment)
+        scale.set_digits(0)
+        scale.set_sensitive(not bound_data.get(check_bound_property, False))
+
+        def handle_toggle(button):
+            bound_data[check_bound_property] = button.get_active()
+            scale.set_sensitive(not button.get_active())
+
+        check.connect("toggled", handle_toggle)
+
+        def handle_slider_changed(scale):
+            bound_data[slider_bound_property] = scale.get_value()
+
+        scale.connect("value-changed", handle_slider_changed)
+
+        hbox.pack_start(check, False, False, 0)
+        hbox.pack_start(scale, True, True, 0)
+
+        return hbox
+
+    @staticmethod
+    def build_file_path(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing = 10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+
+        bound_property = schema.get('property')
+
+        entry = Gtk.Entry()
+        entry.set_text(bound_data.get(bound_property, ''))
+        entry.set_editable(False)
+
+        browse_btn = Gtk.Button(label="File")
+        def handle_browse(button):
+            dialog = Gtk.FileChooserDialog(title="Select File", parent=panel, action=Gtk.FileChooserAction.OPEN)
+            dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+            if dialog.run() == Gtk.ResponseType.OK:
+                bound_data[bound_property] = dialog.get_filename()
+                entry.set_text(dialog.get_filename())
+            dialog.destroy()
+
+        browse_btn.connect("clicked", handle_browse)
+        
+        hbox.pack_start(entry, True, True, 0)
+        hbox.pack_start(browse_btn, False, False, 0)
+
+        return hbox
+
+    @staticmethod
+    def build_directory_path(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing = 10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+
+        bound_property = schema.get('property')
+        
+        entry = Gtk.Entry()
+        entry.set_text(bound_data.get(bound_property, ''))
+        entry.set_editable(False)
+
+        browse_btn = Gtk.Button(label="Folder")
+        def handle_browse(button):
+            dialog = Gtk.FileChooserDialog(title="Select Folder", parent=panel, action=Gtk.FileChooserAction.SELECT_FOLDER)
+            dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+            if dialog.run() == Gtk.ResponseType.OK:
+                bound_data[bound_property] = dialog.get_filename()
+                entry.set_text(dialog.get_filename())
+            dialog.destroy()
+
+        browse_btn.connect("clicked", handle_browse)
+        
+        hbox.pack_start(entry, True, True, 0)
+        hbox.pack_start(browse_btn, False, False, 0)
+
+        return hbox
+
+    @staticmethod
+    def build_combo_box(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing = 10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+
+        bound_property = schema.get('property')
+        options = schema.get('options', [])
+
+        combo = Gtk.ComboBoxText()
+        for i in options:
+            combo.append_text(i[0])
+        
+        current_value = bound_data.get('property')
+        current_idx = -1
+        if current_value is not None:
+            current_idx = next((i for i, item in enumerate(options) if item[1] == current_value), -1)
+        combo.set_active(current_idx)
+
+        def handle_changed(widget):
+            widget_idx = widget.get_active()
+            if widget_idx >= 0:
+                bound_data[bound_property] = options[widget_idx][1]
+
+        combo.connect("changed", handle_changed)
+
+        return hbox
+
+    @staticmethod
+    def build_text_entry(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing = 10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+
+        bound_property = schema.get('property')
+        
+        entry = Gtk.Entry()
+        entry.set_text(bound_data.get(bound_property, ''))
+
+        def handle_editing_done(entry):
+            bound_data[bound_property] = entry.get_text()
+
+        entry.connect("editing-done", handle_editing_done)
+
+        hbox.pack_start(entry, False, False, 0)
+
+        return hbox
+
+    @staticmethod
+    def build_spin_button(panel, schema, bound_data):
+        hbox = Gtk.Box(spacing = 10)
+
+        if schema.get('label') is not None:
+            label = Gtk.Label(label=schema.get('label'))
+            hbox.pack_start(label, False, False, 0)
+
+        bound_property = schema.get('property')
+
+        adjustment = Gtk.Adjustment(**schema.get('settings', {}))
+        spin = Gtk.SpinButton(adjustment=adjustment, climb_rate=1.0, digits=0)
+        spin.set_numeric(True)
+        spin.set_update_policy(Gtk.SpinButtonUpdatePolicy.IF_VALID)
+
+        def handle_changed(button):
+            bound_data[bound_property] = spin.get_value_as_int()
+
+        spin.connect("value-changed", handle_changed)
+
+        hbox.pack_start(spin, False, False, 0)
+
+        return hbox
+
 class MintpaperControlPanel(Gtk.Window):
     def __init__(self, app_instance):
         super().__init__(title="Mintpaper Control Panel")
@@ -14,7 +250,11 @@ class MintpaperControlPanel(Gtk.Window):
         self.set_resizable(False)
 
         # Selected Monitor ID (defaults to Primary)
-        self.selected_mid = next((m['id'] for m in self.app.config['monitors'] if m['isPrimary']), 0)
+        self.selected_monitor = None
+        self.selected_plugin = None
+        self.selected_plugin_class = None
+        self.selected_plugin_settings = None
+        self.set_selected_monitor(next((m for m in self.app.config['monitors'] if m['isPrimary'])))
 
         main_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15)
         self.add(main_vbox)
@@ -53,6 +293,23 @@ class MintpaperControlPanel(Gtk.Window):
         self.hide()
         return True
 
+    def set_selected_monitor(self, mon):
+        self.selected_monitor = mon
+        if mon is not None:
+            self.set_selected_plugin(mon.get('current_plugin'))
+        else:
+            self.set_selected_plugin(None)
+            print("ERROR: Control panel trying to set selected monitor to None")
+
+    def set_selected_plugin(self, plugin):
+        self.selected_plugin = plugin
+        self.selected_plugin_class = MintpaperPlugin.registered_plugins.get(plugin)
+
+        if self.selected_plugin_class is not None:
+            self.selected_plugin_settings = self.selected_plugin_class.build_settings_dict(self.selected_monitor)
+        else:
+            self.selected_plugin_settings = None
+
     def get_map_metrics(self, widget):
         """Calculates scaling for drawing and hit-detection."""
         width = widget.get_allocated_width()
@@ -85,52 +342,93 @@ class MintpaperControlPanel(Gtk.Window):
         for child in self.settings_vbox.get_children():
             self.settings_vbox.remove(child)
 
-        mon = next((m for m in self.app.config['monitors'] if m['id'] == self.selected_mid), None)
-        if not mon: return
+        mon = self.selected_monitor
+        if not mon:
+            return
         
         title = f"Settings for Monitor {mon['id']}: {mon['name']}"
         if mon['isPrimary']: title += " ★"
         self.settings_vbox.pack_start(Gtk.Label(label=f"<b>{title}</b>", use_markup=True, xalign=0), False, False, 0)
 
-        # --- SOURCE ---
-        hbox = Gtk.Box(spacing=6)
-        self.source_entry = Gtk.Entry()
-        self.source_entry.set_text(mon.get("active_preset_path", ""))
-        browse_btn = Gtk.Button(label="Browse")
-        browse_btn.connect("clicked", self.on_browse)
-        hbox.pack_start(self.source_entry, True, True, 0)
-        hbox.pack_start(browse_btn, False, False, 0)
-        self.settings_vbox.pack_start(hbox, False, False, 0)
-
-        # --- AUDIO ---
-        self.settings_vbox.pack_start(Gtk.Label(label="<b>Audio Settings</b>", use_markup=True, xalign=0), False, False, 0)
-        audio_box = Gtk.Box(spacing=10)
-        self.mute_check = Gtk.CheckButton(label="Mute")
-        self.mute_check.set_active(mon.get("is_muted", False))
-        self.mute_check.connect("toggled", self.on_mute_toggled)
-        
-        self.vol_adj = Gtk.Adjustment(value=mon.get("volume", 50), lower=0, upper=100, step_increment=1)
-        self.vol_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=self.vol_adj)
-        self.vol_scale.set_digits(0)
-        self.vol_scale.set_sensitive(not self.mute_check.get_active())
-        
-        audio_box.pack_start(self.mute_check, False, False, 0)
-        audio_box.pack_start(self.vol_scale, True, True, 0)
-        self.settings_vbox.pack_start(audio_box, False, False, 0)
-
         # --- PERFORMANCE ---
-        self.settings_vbox.pack_start(Gtk.Label(label="<b>Performance</b>", use_markup=True, xalign=0), False, False, 0)
         self.perf_check = Gtk.CheckButton(label="Performance Mode (Auto-Pause when covered)")
         self.perf_check.set_active(mon.get("performance_mode", True))
+        self.perf_check.connect("toggled", self.on_performance_toggle_changed)
         self.settings_vbox.pack_start(self.perf_check, False, False, 0)
 
-        fps_hbox = Gtk.Box(spacing=10)
-        fps_hbox.pack_start(Gtk.Label(label="FPS Limit:"), False, False, 0)
-        self.fps_adj = Gtk.Adjustment(value=mon.get("fps_limit", 60), lower=15, upper=144, step_increment=1)
-        self.fps_scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=self.fps_adj)
-        self.fps_scale.set_digits(0)
-        fps_hbox.pack_start(self.fps_scale, True, True, 0)
-        self.settings_vbox.pack_start(fps_hbox, False, False, 0)
+        # --- PLUGIN SELECTION ---
+        current_plugin = self.selected_plugin
+        plugin_store = Gtk.ListStore(str, str)
+        plugin_items = []
+        for id, cls in MintpaperPlugin.registered_plugins.items():
+            plugin_info = cls.get_plugin_info()
+            if not plugin_info.get('internal_use', False):
+                plugin_items.append([plugin_info.get('display_name', id), id])
+        plugin_items.sort(key=lambda x: x[0].casefold())
+        for x in plugin_items:
+            plugin_store.append(x)
+        current_plugin_idx = next((i for i, item in enumerate(plugin_items) if item[1] == current_plugin), -1)
+
+        plugin_combo = Gtk.ComboBox.new_with_model(plugin_store)
+        plugin_combo.set_entry_text_column(0)
+        plugin_combo.connect("changed", self.on_plugin_combo_changed)
+        renderer_text = Gtk.CellRendererText()
+        plugin_combo.pack_start(renderer_text, True)
+        plugin_combo.add_attribute(renderer_text, "text", 0)
+        plugin_combo.set_active(current_plugin_idx)
+        
+        self.settings_vbox.pack_start(plugin_combo, False, False, 0)
+
+        # --- PLUGIN SETTINGS FRAME ---
+        
+        plugin_settings_frame = Gtk.Frame()
+        self.settings_vbox.pack_start(plugin_settings_frame, True, True, 0)
+
+        plugin_settings_scroll = Gtk.ScrolledWindow()
+        plugin_settings_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        plugin_settings_frame.add(plugin_settings_scroll)
+
+        self.plugin_settings_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        plugin_settings_scroll.add(self.plugin_settings_vbox)
+
+        self.refresh_plugin_settings_ui()
+
+        self.show_all()
+
+    def refresh_plugin_settings_ui(self):
+        for child in self.plugin_settings_vbox.get_children():
+            self.plugin_settings_vbox.remove(child)
+
+        if self.selected_plugin_class is None:
+            return
+
+        builders = MintpaperSettingsControlTypes.get_builders()
+
+        schemas = self.selected_plugin_class.get_plugin_settings_info()
+        categories = {}
+        uncategorized = []
+        for s in schemas:
+            c = s.get('category')
+            if c is not None:
+                categories.setdefault(c, []).append(s)
+            else:
+                uncategorized.append(s)
+
+        sorted_categories = sorted(categories.items())
+
+        for c, slist in sorted_categories:
+            self.plugin_settings_vbox.pack_start(Gtk.Label(label=f"<b>{c}</b>", use_markup=True, xalign=0), False, False, 0)
+            for s in slist:
+                control_type = s.get('control_type')
+                if control_type in builders:
+                    hbox = builders[control_type](self, s, self.selected_plugin_settings)
+                    self.plugin_settings_vbox.pack_start(hbox, True, True, 0)
+
+        for s in uncategorized:
+            control_type = s.get('control_type')
+            if control_type in builders:
+                hbox = builders[control_type](self, s, self.selected_plugin_settings)
+                self.plugin_settings_vbox.pack_start(hbox, True, True, 0)
 
         self.show_all()
 
@@ -149,7 +447,7 @@ class MintpaperControlPanel(Gtk.Window):
             x, y = off_x + (geo['x'] - min_x) * scale, off_y + (geo['y'] - min_y) * scale
             w, h = geo['w'] * scale, geo['h'] * scale
 
-            if m['id'] == self.selected_mid:
+            if m == self.selected_monitor:
                 cr.set_source_rgb(0.22, 0.87, 0.76)
                 cr.set_line_width(3)
                 cr.rectangle(x-3, y-3, w+6, h+6)
@@ -182,35 +480,33 @@ class MintpaperControlPanel(Gtk.Window):
             x, y = ox + (g['x'] - mx) * scale, oy + (g['y'] - my) * scale
             w, h = g['w'] * scale, g['h'] * scale
             if x <= event.x <= x + w and y <= event.y <= y + h:
-                self.selected_mid = m['id']
-                self.refresh_settings_ui()
-                self.map_area.queue_draw()
+                if m is not self.selected_monitor:
+                    self.set_selected_monitor(m)
+                    self.refresh_settings_ui()
+                    self.map_area.queue_draw()
                 return True
         return True
 
-    def on_mute_toggled(self, widget):
-        self.vol_scale.set_sensitive(not widget.get_active())
+    def on_performance_toggle_changed(self, checkbox):
+        self.selected_monitor["performance_mode"] = checkbox.get_active()
+
+    def on_plugin_combo_changed(self, combo):
+        tree_iter = combo.get_active_iter()
+        if tree_iter is not None:
+            model = combo.get_model()
+            new_plugin = model[tree_iter][1]
+
+            if self.selected_plugin != new_plugin:
+                self.set_selected_plugin(new_plugin)
+                self.refresh_plugin_settings_ui()
 
     def on_apply(self, btn):
-        for mon in self.app.config['monitors']:
-            if mon['id'] == self.selected_mid:
-                mon['active_preset_path'] = self.source_entry.get_text()
-                mon['is_muted'] = self.mute_check.get_active()
-                mon['volume'] = int(self.vol_adj.get_value())
-                mon['performance_mode'] = self.perf_check.get_active()
-                mon['fps_limit'] = int(self.fps_adj.get_value())
-                break
+        if not self.selected_monitor:
+            return
+
+        if self.selected_plugin is not None:
+            self.selected_monitor["current_plugin"] = self.selected_plugin
+            self.selected_monitor["plugin_settings"][self.selected_plugin] = self.selected_plugin_settings
+
         self.app.save_config()
         self.app.reload_engines()
-
-    def on_browse(self, btn):
-        dialog = Gtk.FileChooserDialog(title="Select Source", parent=self, action=Gtk.FileChooserAction.OPEN)
-        dialog.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
-        if dialog.run() == Gtk.ResponseType.OK:
-            self.source_entry.set_text(dialog.get_filename())
-        dialog.destroy()
-
-    def on_edit(self, btn):
-        path = self.source_entry.get_text()
-        if os.path.exists(path):
-            subprocess.Popen(["xdg-open", path])

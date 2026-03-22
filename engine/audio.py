@@ -111,26 +111,9 @@ class AudioController:
             if hasattr(self, 'start_time') and (current_time - self.start_time < 5.0):
                 continue
 
-            if should_mute != m['was_muted']:
-                for engine in self.engines:
-                    if engine.mon['id'] == mid:
-                        engine.set_muted(should_mute)
-
-                m['was_muted'] = should_mute
-                status = "MUTED" if should_mute else "UNMUTED"
-                print(f"Mintpaper: Monitor {mid} {status}")
-
-            if should_pause != m.get('was_paused', False):
-                for engine in self.engines:
-                    if engine.mon['id'] == mid:
-                        # We check performance mode here
-                        if engine.mon.get("performance_mode", True):
-                            engine.set_paused(should_pause)
-                
-                m['was_paused'] = should_pause
-                p_status = "PAUSED" if should_pause else "RESUMED"
-                print(f"Mintpaper: Monitor {mid} {p_status}")
-                
+            for engine in self.engines:
+                if engine.mon == m:
+                    engine.set_performance_mode(should_pause)
 
     def _is_invalid_window(self, wid):
         try:
